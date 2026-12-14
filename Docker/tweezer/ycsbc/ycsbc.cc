@@ -197,13 +197,21 @@ int main(const int argc, const char *argv[]) {
     delete db;
   }
 
-  // Perform any Run phases
-  for (unsigned int i = 0; i < run_workloads.size(); i++) {
-    ycsbc::DB *db = ycsbc::DBFactory::CreateDB(props, true);
-    if (!db) {
+  // Keep one database instance open across all Run phases.  In the benchmark
+  // harness, the first Run phase is warm-up and the second is measurement;
+  // closing and reopening between them changes the database lifecycle and
+  // discards in-memory state established by the warm-up.
+  ycsbc::DB *run_db = NULL;
+  if (!run_workloads.empty()) {
+    run_db = ycsbc::DBFactory::CreateDB(props, true);
+    if (!run_db) {
       cout << "Unknown database name " << props["dbname"] << endl;
       exit(0);
     }
+  }
+
+  // Perform any Run phases
+  for (unsigned int i = 0; i < run_workloads.size(); i++) {
     auto workload = run_workloads[i];
     for (unsigned int i = 0; i < num_threads; ++i) {
       wls[i].InitRunWorkload(workload.props, num_threads, i);
@@ -219,7 +227,7 @@ int main(const int argc, const char *argv[]) {
         uint64_t start_op = (total_ops * i) / num_threads;
         uint64_t end_op = (total_ops * (i + 1)) / num_threads;
         actual_ops.emplace_back(async(launch::async,
-                                      DelegateClient, db, &wls[i], end_op - start_op, false, pmode, total_ops, &run_progress, &last_printed));
+                                      DelegateClient, run_db, &wls[i], end_op - start_op, false, pmode, total_ops, &run_progress, &last_printed));
       }
       assert(actual_ops.size() == num_threads);
       sum = 0;
@@ -240,9 +248,8 @@ int main(const int argc, const char *argv[]) {
     for (unsigned int i = 0; i < num_threads; ++i) {
       wls[i].DeInitRunWorkload();
     }
-
-    delete db;
   }
+  delete run_db;
 }
 
 void ParseCommandLine(int argc, const char *argv[], utils::Properties &props, WorkloadProperties &load_workload, vector<WorkloadProperties> &run_workloads) {
