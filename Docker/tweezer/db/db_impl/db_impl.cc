@@ -107,6 +107,7 @@
 #include "sgx/untrusted_memory_allocator.h"
 #endif
 #include "sgx/hmac.h"
+#include "sgx/enc_dec.h"
 
 namespace ROCKSDB_NAMESPACE {
 #ifdef CACHE
@@ -3854,8 +3855,51 @@ Status DB::DestroyColumnFamilyHandle(ColumnFamilyHandle* column_family) {
 DB::~DB() {}
 
 Status DBImpl::Close() {
-  std::cout << "total hashes:" << get_num_hashes() << std::endl;
-  std::cout << "total hashed bytes:" << get_hashed_bytes() << std::endl;
+#ifdef TWEEZER_CRYPTO_CYCLE_MEASUREMENT
+  const uint64_t hash_ops = get_num_hashes();
+  const uint64_t hash_bytes = get_hashed_bytes();
+  const uint64_t hash_cycles = get_hash_cycles();
+  const uint64_t aes_gcm_ops = get_num_aes_gcm_ops();
+  const uint64_t aes_gcm_bytes = get_aes_gcm_bytes();
+  const uint64_t aes_gcm_cycles = get_aes_gcm_cycles();
+  const uint64_t wal_aes_gcm_ops = get_num_wal_aes_gcm_auth_ops();
+  const uint64_t wal_aes_gcm_bytes = get_wal_aes_gcm_auth_bytes();
+  const uint64_t wal_aes_gcm_cycles = get_wal_aes_gcm_auth_cycles();
+  const uint64_t memtable_aes_gcm_ops = get_num_memtable_aes_gcm_auth_ops();
+  const uint64_t memtable_aes_gcm_bytes = get_memtable_aes_gcm_auth_bytes();
+  const uint64_t memtable_aes_gcm_cycles = get_memtable_aes_gcm_auth_cycles();
+
+  std::cout << "total hashes:" << hash_ops << std::endl;
+  std::cout << "total hashed bytes:" << hash_bytes << std::endl;
+  std::cout << "total aes-gcm ops:" << aes_gcm_ops << std::endl;
+  std::cout << "total aes-gcm bytes:" << aes_gcm_bytes << std::endl;
+  std::cout << "total wal aes-gcm auth ops:" << wal_aes_gcm_ops << std::endl;
+  std::cout << "total wal aes-gcm auth bytes:" << wal_aes_gcm_bytes << std::endl;
+  std::cout << "total memtable aes-gcm auth ops:" << memtable_aes_gcm_ops << std::endl;
+  std::cout << "total memtable aes-gcm auth bytes:" << memtable_aes_gcm_bytes << std::endl;
+  std::cout << "tweezer_crypto hmac_sha3_384 invocations=" << hash_ops
+            << " bytes=" << hash_bytes << " cycles=" << hash_cycles
+            << " avg_cycles=" << (hash_ops == 0 ? 0 : hash_cycles / hash_ops)
+            << std::endl;
+  std::cout << "tweezer_crypto aes_gcm invocations=" << aes_gcm_ops
+            << " bytes=" << aes_gcm_bytes << " cycles=" << aes_gcm_cycles
+            << " avg_cycles="
+            << (aes_gcm_ops == 0 ? 0 : aes_gcm_cycles / aes_gcm_ops)
+            << std::endl;
+  std::cout << "tweezer_crypto wal_aes_gcm_auth invocations="
+            << wal_aes_gcm_ops << " bytes=" << wal_aes_gcm_bytes
+            << " cycles=" << wal_aes_gcm_cycles << " avg_cycles="
+            << (wal_aes_gcm_ops == 0 ? 0
+                                     : wal_aes_gcm_cycles / wal_aes_gcm_ops)
+            << std::endl;
+  std::cout << "tweezer_crypto memtable_aes_gcm_auth invocations="
+            << memtable_aes_gcm_ops << " bytes=" << memtable_aes_gcm_bytes
+            << " cycles=" << memtable_aes_gcm_cycles << " avg_cycles="
+            << (memtable_aes_gcm_ops == 0
+                    ? 0
+                    : memtable_aes_gcm_cycles / memtable_aes_gcm_ops)
+            << std::endl;
+#endif
   if (!closed_) {
     {
       InstrumentedMutexLock l(&mutex_);

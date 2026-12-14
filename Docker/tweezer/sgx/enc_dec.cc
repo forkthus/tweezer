@@ -5,6 +5,8 @@
 #include "table/format.h"
 #include "openssl/rand.h"
 #include "sgx/enc_dec.h"
+#include <atomic>
+#include <cstdint>
 #include <string>
 #include <map>
 #include "sgx/hmac.h"
@@ -18,6 +20,49 @@ unsigned char manifest_hash[48];
 unsigned char manifest_key[32];
 
 std::map<uint64_t, std::string> KeyList;
+
+#ifdef TWEEZER_CRYPTO_CYCLE_MEASUREMENT
+static std::atomic<uint64_t> num_aes_gcm_ops;
+static std::atomic<uint64_t> num_aes_gcm_bytes;
+static std::atomic<uint64_t> num_aes_gcm_cycles;
+static std::atomic<uint64_t> num_wal_aes_gcm_auth_ops;
+static std::atomic<uint64_t> num_wal_aes_gcm_auth_bytes;
+static std::atomic<uint64_t> num_wal_aes_gcm_auth_cycles;
+static std::atomic<uint64_t> num_memtable_aes_gcm_auth_ops;
+static std::atomic<uint64_t> num_memtable_aes_gcm_auth_bytes;
+static std::atomic<uint64_t> num_memtable_aes_gcm_auth_cycles;
+
+static void RecordAesGcmOp(size_t bytes) {
+	num_aes_gcm_ops.fetch_add(1, std::memory_order_relaxed);
+	num_aes_gcm_bytes.fetch_add(static_cast<uint64_t>(bytes),
+	                            std::memory_order_relaxed);
+}
+
+static void RecordWalAesGcmAuthOp(size_t bytes) {
+	num_wal_aes_gcm_auth_ops.fetch_add(1, std::memory_order_relaxed);
+	num_wal_aes_gcm_auth_bytes.fetch_add(static_cast<uint64_t>(bytes),
+	                                     std::memory_order_relaxed);
+}
+
+static void RecordMemtableAesGcmAuthOp(size_t bytes) {
+	num_memtable_aes_gcm_auth_ops.fetch_add(1, std::memory_order_relaxed);
+	num_memtable_aes_gcm_auth_bytes.fetch_add(static_cast<uint64_t>(bytes),
+	                                          std::memory_order_relaxed);
+}
+
+static void RecordAesGcmCycles(uint64_t cycles) {
+	num_aes_gcm_cycles.fetch_add(cycles, std::memory_order_relaxed);
+}
+
+static void RecordWalAesGcmAuthCycles(uint64_t cycles) {
+	num_wal_aes_gcm_auth_cycles.fetch_add(cycles, std::memory_order_relaxed);
+}
+
+static void RecordMemtableAesGcmAuthCycles(uint64_t cycles) {
+	num_memtable_aes_gcm_auth_cycles.fetch_add(cycles,
+	                                           std::memory_order_relaxed);
+}
+#endif
 
 extern pthread_rwlock_t key_lock;
 
@@ -97,6 +142,9 @@ std::string FilenameToKey(std::string file_name){
 // data, key, iv, aad : Input
 // tags : Output
 void Encryption(Slice data, unsigned char* key, unsigned char* iv, unsigned char *aad, unsigned char *tags) {
+#ifdef TWEEZER_CRYPTO_CYCLE_MEASUREMENT
+  const uint64_t start_cycles = tweezer_crypto_cycles_begin();
+#endif
   EVP_CIPHER_CTX *ctx;
   unsigned char *outbuf = (unsigned char*) data.data();
   int outlen;
@@ -109,15 +157,31 @@ void Encryption(Slice data, unsigned char* key, unsigned char* iv, unsigned char
   EVP_EncryptUpdate(ctx, NULL, &outlen, aad, 16);
   EVP_EncryptUpdate(ctx, outbuf, &outlen,(const unsigned char*)data.data(), data.size());
   EVP_EncryptFinal_ex(ctx, outbuf, &outlen);
-	if(tags != nullptr)
-		//tags : 16 bytes (128bits)
-	  EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_GET_TAG, 16, tags);
+		if(tags != nullptr)
+			//tags : 16 bytes (128bits)
+		  EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_GET_TAG, 16, tags);
   EVP_CIPHER_CTX_free(ctx);
+#ifdef TWEEZER_CRYPTO_CYCLE_MEASUREMENT
+	const uint64_t elapsed_cycles = tweezer_crypto_cycles_end() - start_cycles;
+#endif
+#ifdef TWEEZER_CRYPTO_CYCLE_MEASUREMENT
+	RecordAesGcmOp(data.size());
+	if (tags != nullptr) {
+		RecordMemtableAesGcmAuthOp(data.size());
+	}
+	RecordAesGcmCycles(elapsed_cycles);
+	if (tags != nullptr) {
+		RecordMemtableAesGcmAuthCycles(elapsed_cycles);
+	}
+#endif
 }
 
 // data, key, iv, aad, tags : Input
 // data : Output
 void Decryption(Slice data, unsigned char* key, unsigned char* iv, unsigned char *aad, unsigned char *tags) {
+#ifdef TWEEZER_CRYPTO_CYCLE_MEASUREMENT
+	const uint64_t start_cycles = tweezer_crypto_cycles_begin();
+#endif
 	unsigned char *outbuf = (unsigned char *)data.data();
 	int outlen;
   EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
@@ -139,9 +203,25 @@ void Decryption(Slice data, unsigned char* key, unsigned char* iv, unsigned char
 		EVP_DecryptFinal_ex(ctx, outbuf, &outlen);
 	}
   EVP_CIPHER_CTX_free(ctx);
+#ifdef TWEEZER_CRYPTO_CYCLE_MEASUREMENT
+	const uint64_t elapsed_cycles = tweezer_crypto_cycles_end() - start_cycles;
+#endif
+#ifdef TWEEZER_CRYPTO_CYCLE_MEASUREMENT
+	RecordAesGcmOp(data.size());
+	if (tags != nullptr) {
+		RecordMemtableAesGcmAuthOp(data.size());
+	}
+	RecordAesGcmCycles(elapsed_cycles);
+	if (tags != nullptr) {
+		RecordMemtableAesGcmAuthCycles(elapsed_cycles);
+	}
+#endif
 }
 
 void log_encrypt(const Slice &record, char* key, char* tags, char* aad){
+#ifdef TWEEZER_CRYPTO_CYCLE_MEASUREMENT
+	const uint64_t start_cycles = tweezer_crypto_cycles_begin();
+#endif
 	unsigned char* target_aad = aad ? (unsigned char*) aad : (unsigned char*)gcm_aad;
 	size_t target_aad_size = aad ? 16 : sizeof(gcm_aad);
 	const unsigned char* log_key = reinterpret_cast<const unsigned char*>(key);
@@ -164,9 +244,25 @@ void log_encrypt(const Slice &record, char* key, char* tags, char* aad){
 		EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_GET_TAG, 16, tags);
 	}
 	EVP_CIPHER_CTX_free(ctx);
+#ifdef TWEEZER_CRYPTO_CYCLE_MEASUREMENT
+	const uint64_t elapsed_cycles = tweezer_crypto_cycles_end() - start_cycles;
+#endif
+#ifdef TWEEZER_CRYPTO_CYCLE_MEASUREMENT
+	RecordAesGcmOp(record.size());
+	if (tags != nullptr) {
+		RecordWalAesGcmAuthOp(record.size());
+	}
+	RecordAesGcmCycles(elapsed_cycles);
+	if (tags != nullptr) {
+		RecordWalAesGcmAuthCycles(elapsed_cycles);
+	}
+#endif
 }
 
 void log_decrypt(const Slice &record, char* key,char *tags, char* aad){
+#ifdef TWEEZER_CRYPTO_CYCLE_MEASUREMENT
+	const uint64_t start_cycles = tweezer_crypto_cycles_begin();
+#endif
 	unsigned char* target_aad = aad ? (unsigned char*) aad : (unsigned char*)gcm_aad;
   size_t target_aad_size = aad ? 16 : sizeof(gcm_aad);
 	const unsigned char* log_key = reinterpret_cast<const unsigned char*>(key);
@@ -189,7 +285,82 @@ void log_decrypt(const Slice &record, char* key,char *tags, char* aad){
 		exit(-1);
 	}
 	EVP_CIPHER_CTX_free(ctx);
+#ifdef TWEEZER_CRYPTO_CYCLE_MEASUREMENT
+	const uint64_t elapsed_cycles = tweezer_crypto_cycles_end() - start_cycles;
+#endif
+#ifdef TWEEZER_CRYPTO_CYCLE_MEASUREMENT
+	RecordAesGcmOp(record.size());
+	if (tags != nullptr) {
+		RecordWalAesGcmAuthOp(record.size());
+	}
+	RecordAesGcmCycles(elapsed_cycles);
+	if (tags != nullptr) {
+		RecordWalAesGcmAuthCycles(elapsed_cycles);
+	}
+#endif
 }
+
+#ifdef TWEEZER_CRYPTO_CYCLE_MEASUREMENT
+uint64_t get_num_aes_gcm_ops() {
+	uint64_t rv = num_aes_gcm_ops;
+	/* Implicitly reset this on each phase of the benchmark */
+	num_aes_gcm_ops = 0;
+	return rv;
+}
+
+uint64_t get_aes_gcm_bytes() {
+	uint64_t rv = num_aes_gcm_bytes;
+	/* Implicitly reset this on each phase of the benchmark */
+	num_aes_gcm_bytes = 0;
+	return rv;
+}
+
+uint64_t get_aes_gcm_cycles() {
+	uint64_t rv = num_aes_gcm_cycles;
+	num_aes_gcm_cycles = 0;
+	return rv;
+}
+
+uint64_t get_num_wal_aes_gcm_auth_ops() {
+	uint64_t rv = num_wal_aes_gcm_auth_ops;
+	/* Implicitly reset this on each phase of the benchmark */
+	num_wal_aes_gcm_auth_ops = 0;
+	return rv;
+}
+
+uint64_t get_wal_aes_gcm_auth_bytes() {
+	uint64_t rv = num_wal_aes_gcm_auth_bytes;
+	/* Implicitly reset this on each phase of the benchmark */
+	num_wal_aes_gcm_auth_bytes = 0;
+	return rv;
+}
+
+uint64_t get_wal_aes_gcm_auth_cycles() {
+	uint64_t rv = num_wal_aes_gcm_auth_cycles;
+	num_wal_aes_gcm_auth_cycles = 0;
+	return rv;
+}
+
+uint64_t get_num_memtable_aes_gcm_auth_ops() {
+	uint64_t rv = num_memtable_aes_gcm_auth_ops;
+	/* Implicitly reset this on each phase of the benchmark */
+	num_memtable_aes_gcm_auth_ops = 0;
+	return rv;
+}
+
+uint64_t get_memtable_aes_gcm_auth_bytes() {
+	uint64_t rv = num_memtable_aes_gcm_auth_bytes;
+	/* Implicitly reset this on each phase of the benchmark */
+	num_memtable_aes_gcm_auth_bytes = 0;
+	return rv;
+}
+
+uint64_t get_memtable_aes_gcm_auth_cycles() {
+	uint64_t rv = num_memtable_aes_gcm_auth_cycles;
+	num_memtable_aes_gcm_auth_cycles = 0;
+	return rv;
+}
+#endif
 
 void GenerateRandomBytes(char *output, int size) {
   RAND_status();
