@@ -133,10 +133,11 @@ void DataBlockIter::NextOrReportImpl() {
 }
 
 #ifdef BLOCK_ENC
-void IndexBlockIter::check_corruption(Slice last_block_key, Slice first_block_key){
+Status IndexBlockIter::check_corruption(Slice last_block_key,
+                                        Slice first_block_key) {
 	Slice last_key = ExtractUserKey(last_block_key);
 	Slice first_key = ExtractUserKey(first_block_key);
-	Slice current_key = key();
+	Slice current_key = user_key();
 	Slice prev_key;
 	uint32_t prev_offset;
 	uint32_t index = restart_index_;
@@ -152,26 +153,56 @@ void IndexBlockIter::check_corruption(Slice last_block_key, Slice first_block_ke
 	const char* limit = data_ + restarts_;
 	uint32_t shared, non_shared;
 	p = DecodeKeyV4()(p, limit, &shared, &non_shared);
-	prev_key = Slice(p,non_shared);
+	if (p == nullptr || shared != 0 ||
+	    static_cast<uint32_t>(limit - p) < non_shared) {
+		fprintf(stdout,"check corruption malformed index key \n");
+		return Status::Corruption("malformed encrypted index key");
+	}
+	Slice encoded_prev_key(p, non_shared);
+	prev_key = raw_key_.IsUserKey() ? encoded_prev_key
+	                                : ExtractUserKey(encoded_prev_key);
 	if(prev_offset == 0) {
 	//First block only check one res
-		int res = last_key.compare(current_key);
+		int res = ucmp().Compare(last_key, current_key);
 		if(res > 0) {
 			fprintf(stdout,"check corruption fail1 \n");
-			exit(-1);
+			return Status::Corruption(
+			    "encrypted data block exceeds its index key");
 		}
 	} else {
-		int res = last_key.compare(current_key);
+		int res = ucmp().Compare(last_key, current_key);
 		if (res > 0) {
 			fprintf(stdout,"check corruption fail2 \n");
-			exit(-1);
+			return Status::Corruption(
+			    "encrypted data block exceeds its index key");
 		}
-		res = prev_key.compare(first_key);
-		if (res >= 0) {
-			fprintf(stdout,"check corruption fail3 \n");
-			exit(-1);
+		res = ucmp().Compare(prev_key, first_key);
+		// Multiple internal versions of one user key may legitimately span
+		// adjacent data blocks, so equal user keys are not corruption.
+		if (res > 0) {
+			auto print_key = [](const char *label, Slice key) {
+				fprintf(stdout, "%s_size=%zu %s_hex=", label, key.size(), label);
+				for (size_t i = 0; i < key.size() && i < 64; ++i) {
+					fprintf(stdout, "%02x",
+					        static_cast<unsigned char>(key.data()[i]));
+				}
+				fprintf(stdout, " ");
+			};
+			fprintf(stdout,
+			        "check corruption fail3 index_user_key=%d restart_index=%u "
+			        "current_offset=%u prev_offset=%u ",
+			        raw_key_.IsUserKey() ? 1 : 0, restart_index_, current_,
+			        prev_offset);
+			print_key("prev", prev_key);
+			print_key("first", first_key);
+			print_key("last", last_key);
+			print_key("current", current_key);
+			fprintf(stdout, "\n");
+			return Status::Corruption(
+			    "encrypted data block precedes the previous index key");
 		}
 	}
+	return Status::OK();
 }
 
 #endif

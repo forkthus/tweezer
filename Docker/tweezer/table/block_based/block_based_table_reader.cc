@@ -2483,7 +2483,6 @@ Status BlockBasedTable::Get(const ReadOptions& read_options, const Slice& key,
           read_options, v.handle, &biter, BlockType::kData, get_context,
           &lookup_data_block_context,
           /*s=*/Status(), /*prefetch_buffer*/ nullptr);
-		  static_cast<IndexBlockIter*>(iiter)->check_corruption(biter.last_key(),biter.first_key());
 #endif
       if (no_io && biter.status().IsIncomplete()) {
         // couldn't get block from block_cache
@@ -2496,6 +2495,17 @@ Status BlockBasedTable::Get(const ReadOptions& read_options, const Slice& key,
         s = biter.status();
         break;
       }
+#ifdef BLOCK_ENC
+			if (!biter.has_keys()) {
+				s = Status::Corruption("empty encrypted data-block key map");
+				break;
+			}
+			s = static_cast<IndexBlockIter*>(iiter)->check_corruption(
+			    biter.last_key(), biter.first_key());
+			if (!s.ok()) {
+				break;
+			}
+#endif
 
       bool may_exist = biter.SeekForGet(key);
       // If user-specified timestamp is supported, we cannot end the search

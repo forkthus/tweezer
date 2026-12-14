@@ -622,7 +622,7 @@ class IndexBlockIter final : public BlockIter<IndexValue> {
     }
   }
 #ifdef BLOCK_ENC
-	void check_corruption(Slice last_block_key, Slice first_block_key);
+	Status check_corruption(Slice last_block_key, Slice first_block_key);
 #endif
 
   Slice user_key() const override {
