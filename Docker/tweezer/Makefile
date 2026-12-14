@@ -6,7 +6,8 @@
 
 #-----------------------------------------------
 # Compiler flags for Tweezer
-CXXFLAGS+= -DBLOCK_ENC -DLOG_ENC -DMEMTABLE -DCACHE
+CXXFLAGS+= -DBLOCK_ENC -DLOG_ENC -DMEMTABLE -DCACHE \
+	-DYCSB_C_VALUE_GENERATOR_COMPRESSIBLE_50
 
 # Include path for openssl
 CXXFLAGS += -I../openssl/include
