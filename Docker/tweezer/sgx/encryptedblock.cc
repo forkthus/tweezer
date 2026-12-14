@@ -104,8 +104,8 @@ void EncryptedDataBlockIter::NextImpl() {
 		current_index += 1;
 	}
 	else {
-//To make Valid() fail
-		current_ = current_ + 20000;
+		current_index = static_cast<int>(key_offset_map.size());
+		current_ = restarts_;
 		return;
 	}
 	raw_key_.SetKey(Slice(key_offset_map[current_index].key));
@@ -115,8 +115,15 @@ void EncryptedDataBlockIter::NextImpl() {
 
 
 void EncryptedDataBlockIter::PrevImpl() {
-	if(current_index > 0) {
-		current_index -= 1;
+	if (key_offset_map.empty() || current_index == 0) {
+		current_index = -1;
+		current_ = restarts_;
+		return;
+	}
+	if (current_index > static_cast<int>(key_offset_map.size()) - 1) {
+		current_index = static_cast<int>(key_offset_map.size()) - 1;
+	} else {
+		--current_index;
 	}
   raw_key_.SetKey(Slice(key_offset_map[current_index].key));
   current_ = key_offset_map[current_index].offset + 48;
@@ -124,41 +131,32 @@ void EncryptedDataBlockIter::PrevImpl() {
 }
 
 void EncryptedDataBlockIter::SeekImpl(const Slice& target) {
-//Reduce seek
-	int kRange = 15;
-	int start = 0;
-	int end = key_offset_map.size();
-	while(true) {
-		int middle = (start + end) / 2;
-		Slice key = Slice(key_offset_map[middle].key);
-		current_index = middle;
-		raw_key_.SetKey(key);
-		int res = CompareCurrentKey(key);
-		if (res < 0) {
-			start = middle;
-		}	else {
-			int range = middle - start;
-			if(range <= kRange) {
-				current_index = start - 1;
-				break;
-			}
-			end = middle - 1;
+	int left = 0;
+	int right = static_cast<int>(key_offset_map.size());
+	while (left < right) {
+		const int middle = left + (right - left) / 2;
+		raw_key_.SetKey(Slice(key_offset_map[middle].key));
+		if (CompareCurrentKey(target) < 0) {
+			left = middle + 1;
+		} else {
+			right = middle;
 		}
 	}
-	NextImpl();
-	for (; current_index < static_cast<int>(key_offset_map.size()) && Valid(); NextImpl()) {
-		if (CompareCurrentKey(target) >= 0)
-			break;
+	if (left >= static_cast<int>(key_offset_map.size())) {
+		current_index = static_cast<int>(key_offset_map.size());
+		current_ = restarts_;
+		value_dirty = true;
+		return;
 	}
+	current_index = left;
+	raw_key_.SetKey(Slice(key_offset_map[current_index].key));
+	current_ = key_offset_map[current_index].offset + 48;
+	value_dirty = true;
 }
 
 bool EncryptedDataBlockIter::SeekForGetImpl(const Slice& target) {
-	NextImpl();
-	for (; current_index < static_cast<int>(key_offset_map.size()) && Valid(); NextImpl()) {
-		if (CompareCurrentKey(target) >= 0)
-		break;
-  	}
-  	return true;
+	SeekImpl(target);
+	return Valid();
 }
 
 void EncryptedDataBlockIter::SeekForPrevImpl(const Slice& target) {
@@ -179,6 +177,11 @@ void EncryptedDataBlockIter::SeekToFirstImpl() {
   if (data_ == nullptr) {  // Not init yet
     return;
   }
+	if (key_offset_map.empty()) {
+		current_index = 0;
+		current_ = restarts_;
+		return;
+	}
 	current_index = -1;
 	NextImpl();
 }
@@ -187,7 +190,7 @@ void EncryptedDataBlockIter::SeekToLastImpl() {
   if (data_ == nullptr) {  // Not init yet
     return;
   }
-	current_index = key_offset_map.size()+1;
+	current_index = static_cast<int>(key_offset_map.size());
 	PrevImpl();
 }
 
