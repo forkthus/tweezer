@@ -529,9 +529,11 @@ bool MemTable::Add(SequenceNumber s, ValueType type,
   uint32_t key_size = static_cast<uint32_t>(key.size());
   uint32_t internal_key_size = key_size + 8;
 #ifdef MEMTABLE 
+  const uint32_t new_val_size = 4 /* value size */ + 16 /* GCM tag */ +
+                                8 /* untrusted value pointer */;
   const uint32_t encoded_len = VarintLength(internal_key_size) +
-                               internal_key_size + 4 /*value size */ + 16 /*GHASH SIZE */ +
-                               8 /* Pointer Size */;
+                               internal_key_size +
+                               VarintLength(new_val_size) + new_val_size;
   char* buf = nullptr;
   std::unique_ptr<MemTableRep>& table =
       type == kTypeRangeDeletion ? range_del_table_ : table_;
@@ -550,7 +552,6 @@ bool MemTable::Add(SequenceNumber s, ValueType type,
   uint64_t packed = PackSequenceAndType(s, type);
   EncodeFixed64(p, packed);
   p += 8;
-	uint32_t new_val_size = 28;
   p = EncodeVarint32(p, new_val_size);
 	EncodeFixed32(p, value.size());
 	p += 4;
@@ -558,8 +559,7 @@ bool MemTable::Add(SequenceNumber s, ValueType type,
 	p += 16; 
 	EncodeFixed64(p, reinterpret_cast<uint64_t>(untrust_buf));
 	p += 8;
-	//Disable assertion it will failed
-  //assert((unsigned)(p + new_val_size - buf) == (unsigned)encoded_len);
+  assert(static_cast<uint32_t>(p - buf) == encoded_len);
 #else
   const uint32_t encoded_len = VarintLength(internal_key_size) +
                                internal_key_size + VarintLength(val_size) +
