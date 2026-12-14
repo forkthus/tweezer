@@ -19,7 +19,7 @@ namespace ycsbc {
 
 void RocksDB::InitializeOptions(utils::Properties &props)
 {
-  const std::map<std::string, std::string> &m = (const std::map<std::string, std::string> &)props;
+  const std::map<std::string, std::string> &m = props.properties();
   rocksdb::ConfigOptions copts;
 
   if (m.count("rocksdb.config_file")) {
@@ -27,11 +27,11 @@ void RocksDB::InitializeOptions(utils::Properties &props)
     assert(LoadOptionsFromFile(copts, m.at("rocksdb.config_file"), &options, &cf_descs) == rocksdb::Status::OK());
   }
 
-  std::unordered_map<std::string, std::string> options_map;
+  std::string options_string;
   for (auto tuple : m) {
     if (tuple.first.find("rocksdb.options.") == 0) {
       auto key = tuple.first.substr(strlen("rocksdb.options."), std::string::npos);
-      options_map[key] = tuple.second;
+      options_string.append(key).append("=").append(tuple.second).append(";");
 
     } else if (tuple.first == "rocksdb.write_options.sync") {
       long int sync = props.GetIntProperty("rocksdb.write_options.sync");
@@ -49,8 +49,16 @@ void RocksDB::InitializeOptions(utils::Properties &props)
     }
   }
   rocksdb::Options new_options;
-  assert(GetDBOptionsFromMap(copts, options, options_map, &new_options) == rocksdb::Status::OK());
+  const rocksdb::Status options_status =
+      GetOptionsFromString(copts, options, options_string, &new_options);
+  if (!options_status.ok()) {
+    throw utils::Exception("Invalid RocksDB options: " +
+                           options_status.ToString());
+  }
   options = new_options;
+  std::cerr << "#YCSB_ROCKSDB_OPTIONS_APPLIED "
+            << (options_string.empty() ? "<defaults>" : options_string)
+            << std::endl;
 }
 
   RocksDB::RocksDB(utils::Properties &props, bool preloaded)
