@@ -323,7 +323,6 @@ void* MmapSysAllocator::Alloc(size_t size, size_t *actual_size,
                       PROT_READ|PROT_WRITE,
                       MAP_PRIVATE|MAP_ANONYMOUS,
                       -1, 0);*/
-	fprintf(stdout,"Allocating From mmap size : %lu \n",size + extra);
 	void* result = mmap(NULL, size + extra, PROT_READ|PROT_WRITE, MAP_PRIVATE,fd,0);
   if (result == reinterpret_cast<void*>(MAP_FAILED)) {
     return NULL;
