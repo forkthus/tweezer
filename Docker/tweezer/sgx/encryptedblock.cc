@@ -41,16 +41,30 @@ EncryptedDataBlockIter* EncryptedBlock::NewDataIterator(const Comparator* raw_uc
     ret_iter->Invalidate(Status::Corruption("bad block contents"));
     return ret_iter;
   }
-  if (num_restarts_ == 0) {
+	if (num_restarts_ == 0) {
     // Empty block.
     ret_iter->Invalidate(Status::OK());
-    return ret_iter;
-  } else {
-    ret_iter->Initialize(
-        raw_ucmp, data_, restart_offset_, num_restarts_, global_seqno,
-        read_amp_bitmap_.get(), false/*block_contents_pinned*/, nullptr);
+		return ret_iter;
+	} else {
+		std::string sst_key_copy;
+		{
+			MutexLock mutex(&mu);
+			sst_key_copy = sst_key;
+		}
+		if (sst_key_copy.size() != 32) {
+			ret_iter->Invalidate(
+				Status::Corruption("missing or invalid SST encryption key"));
+			return ret_iter;
+		}
+		ret_iter->Initialize(
+			raw_ucmp, data_, restart_offset_, num_restarts_, global_seqno,
+			read_amp_bitmap_.get(), false/*block_contents_pinned*/, nullptr);
 /*Make copy of file_name to thread local = stack */
-		ret_iter->Ready(sst_key,size_);
+		Status parse_status = ret_iter->Ready(std::move(sst_key_copy), size_);
+		if (!parse_status.ok()) {
+			ret_iter->Invalidate(parse_status);
+			return ret_iter;
+		}
     if (read_amp_bitmap_) {
       if (read_amp_bitmap_->GetStatistics() != stats) {
         // DB changed the Statistics pointer, we need to notify read_amp_bitmap_

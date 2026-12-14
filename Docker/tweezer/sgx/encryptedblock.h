@@ -15,7 +15,9 @@ struct DecodeEntryV2 {
     // We need 2 bytes for shared and non_shared size. We also need one more
     // byte either for value size or the actual value in case of value delta
     // encoding.
-    assert(limit - p >= 3);
+    if (limit - p < 3) {
+      return nullptr;
+    }
     *shared = reinterpret_cast<const unsigned char*>(p)[0];
     *non_shared = reinterpret_cast<const unsigned char*>(p)[1];
     *value_length = reinterpret_cast<const unsigned char*>(p)[2];
@@ -99,28 +101,50 @@ class EncryptedDataBlockIter final : public DataBlockIter {
     data_block_hash_index_ = data_block_hash_index;
   }
 
-	void Ready(std::string sst_key_, size_t size_) {
+	Status Ready(std::string sst_key_, size_t size_) {
 		key_offset_map.clear();
-		sst_key = sst_key_;
+		sst_key = std::move(sst_key_);
+		if (size_ < sizeof(uint32_t)) {
+			return Status::Corruption("encrypted data block is too small");
+		}
 		uint32_t meta_offset = DecodeFixed32(data_ + size_ - sizeof(uint32_t));
+		if (meta_offset > size_ - sizeof(uint32_t)) {
+			return Status::Corruption("invalid encrypted data-block metadata offset");
+		}
 		restarts_ = meta_offset;
 		uint32_t length = size_ - meta_offset - sizeof(uint32_t) /*meta_offset*/;
-		char *enc_buf = new char[length];
-		memcpy(enc_buf, data_ + meta_offset,length); 
-		Decryption(Slice(enc_buf,length), (unsigned char*)sst_key.data(),gcm_iv,gcm_aad);
+		std::unique_ptr<char[]> enc_buf(new char[length]);
+		memcpy(enc_buf.get(), data_ + meta_offset, length);
+		Decryption(Slice(enc_buf.get(), length),
+		           reinterpret_cast<unsigned char*>(&sst_key[0]), gcm_iv,
+		           gcm_aad);
 		IterKey entry_key;
 		uint32_t offset = 0;
-		char* current_ptr_ = enc_buf;
-		while(true) {
-			if (current_ptr_ >= enc_buf + length)
-				break;
+		const char* current_ptr_ = enc_buf.get();
+		const char* const limit = enc_buf.get() + length;
+		while (current_ptr_ < limit) {
 			uint32_t shared, non_shared, value_length;
-			char *next_;
-			next_ = (char*)DecodeEntryV2()(current_ptr_,enc_buf + length, &shared, &non_shared, &value_length);
+			const char* next_ = DecodeEntryV2()(current_ptr_, limit, &shared,
+			                                         &non_shared, &value_length);
+			if (next_ == nullptr ||
+			    static_cast<uint32_t>(limit - next_) < non_shared ||
+			    (shared != 0 && entry_key.GetKey().size() < shared)) {
+				return Status::Corruption(
+				    "malformed encrypted data-block key metadata");
+			}
+			if (offset > meta_offset || value_length > meta_offset - offset ||
+			    meta_offset - offset - value_length < 48) {
+				return Status::Corruption(
+				    "encrypted data-block value range exceeds block");
+			}
 			if (shared == 0) {
 				entry_key.SetKey(Slice(next_,non_shared), true);
 			} else {
 				entry_key.TrimAppend(shared, next_, non_shared);
+			}
+			if (entry_key.GetKey().size() < 8) {
+				return Status::Corruption(
+				    "encrypted data-block internal key is too short");
 			}
 			Slice prev_key;
 			Slice curr_key;
@@ -130,8 +154,8 @@ class EncryptedDataBlockIter final : public DataBlockIter {
 				curr_key = ExtractUserKey(curr_key);
 				prev_key = ExtractUserKey(prev_key);
 				if (ucmp().Compare(prev_key,curr_key) > 0) {
-					fprintf(stdout,"Block corruption occur during reading key block \n");
-					exit(-1);
+					return Status::Corruption(
+					    "encrypted data-block keys are out of order");
 				}
 			}
 			std::string new_key(entry_key.GetKey().data(), entry_key.GetKey().size());
@@ -141,9 +165,12 @@ class EncryptedDataBlockIter final : public DataBlockIter {
 			offset += 48;
 			current_ptr_ = next_ + non_shared;
 		}
+		if (current_ptr_ != limit || offset != meta_offset) {
+			return Status::Corruption(
+			    "encrypted data-block metadata/value lengths do not match");
+		}
 		current_index = -1;
-		delete [] enc_buf;
-
+		return Status::OK();
 	}
 
 	Slice first_key(){
@@ -151,6 +178,9 @@ class EncryptedDataBlockIter final : public DataBlockIter {
 	}
 	Slice last_key(){
 		return Slice(key_offset_map[key_offset_map.size()-1].key);
+	}
+	bool has_keys() const {
+		return !key_offset_map.empty();
 	}
 	void Updatevalue();
 
@@ -210,5 +240,3 @@ class EncryptedDataBlockIter final : public DataBlockIter {
 
 
 }
-
-

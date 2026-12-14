@@ -86,7 +86,10 @@ std::string FilenameToKey(std::string file_name){
 	std::string key;
 	uint64_t table_number = TableFileNameToNumber(file_name);
 	pthread_rwlock_rdlock(&key_lock);
-	key = KeyList[table_number];
+	auto it = KeyList.find(table_number);
+	if (it != KeyList.end()) {
+		key = it->second;
+	}
 	pthread_rwlock_unlock(&key_lock);
 	return key;
 }
