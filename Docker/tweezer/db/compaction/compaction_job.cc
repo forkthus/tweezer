@@ -319,6 +319,7 @@ CompactionJob::CompactionJob(
     const std::atomic<int>* manual_compaction_paused, const std::string& db_id,
     const std::string& db_session_id, std::string full_history_ts_low)
     : job_id_(job_id),
+      needledb_record_(nullptr),
       compact_(new CompactionState(compaction)),
       compaction_job_stats_(compaction_job_stats),
       compaction_stats_(compaction->compaction_reason(), 1),
@@ -356,6 +357,12 @@ CompactionJob::CompactionJob(
       full_history_ts_low_(std::move(full_history_ts_low)) {
   assert(compaction_job_stats_ != nullptr);
   assert(log_buffer_ != nullptr);
+  needledb_record_ = NeedledbCompactionBegin(
+      job_id_, static_cast<int>(compaction->compaction_reason()),
+      compaction->start_level(), compaction->output_level(),
+      compaction->CalculateTotalInputSize());
+  NeedledbMeasurementHeapAdopt(compact_, sizeof(*compact_),
+                               needledb_record_);
   const auto* cfd = compact_->compaction->column_family_data();
   ThreadStatusUtil::SetColumnFamily(cfd, cfd->ioptions()->env,
                                     db_options_.enable_thread_tracking);
@@ -365,6 +372,7 @@ CompactionJob::CompactionJob(
 
 CompactionJob::~CompactionJob() {
   assert(compact_ == nullptr);
+  NeedledbCompactionFinish(needledb_record_, false);
   ThreadStatusUtil::ResetThreadStatus();
 }
 
@@ -412,6 +420,7 @@ void CompactionJob::ReportStartedCompaction(Compaction* compaction) {
 }
 
 void CompactionJob::Prepare() {
+  NeedledbCompactionScope needledb_scope(needledb_record_);
   AutoThreadOperationStageUpdater stage_updater(
       ThreadStatus::STAGE_COMPACTION_PREPARE);
 
@@ -585,6 +594,8 @@ void CompactionJob::GenSubcompactionBoundaries() {
 }
 
 Status CompactionJob::Run() {
+  NeedledbCompactionScope needledb_scope(needledb_record_);
+  NeedledbCompactionRunBegin(needledb_record_);
   AutoThreadOperationStageUpdater stage_updater(
       ThreadStatus::STAGE_COMPACTION_RUN);
   TEST_SYNC_POINT("CompactionJob::Run():Start");
@@ -767,11 +778,13 @@ Status CompactionJob::Run() {
   TEST_SYNC_POINT("CompactionJob::Run():End");
 
   compact_->status = status;
+  NeedledbCompactionRunEnd(needledb_record_);
   return status;
 }
 
 Status CompactionJob::Install(const MutableCFOptions& mutable_cf_options) {
   assert(compact_);
+  NeedledbCompactionScope needledb_scope(needledb_record_);
 
   AutoThreadOperationStageUpdater stage_updater(
       ThreadStatus::STAGE_COMPACTION_INSTALL);
@@ -894,13 +907,19 @@ Status CompactionJob::Install(const MutableCFOptions& mutable_cf_options) {
     stream << "blob_file_tail" << blob_files.rbegin()->first;
   }
 
+  NeedledbCompactionSetResults(
+      needledb_record_, stats.num_input_records,
+      stats.bytes_read_non_output_levels + stats.bytes_read_output_level,
+      compact_->num_output_records, stats.bytes_written);
   CleanupCompaction();
+  NeedledbCompactionFinish(needledb_record_, status.ok());
   return status;
 }
 
 void CompactionJob::ProcessKeyValueCompaction(SubcompactionState* sub_compact) {
   assert(sub_compact);
   assert(sub_compact->compaction);
+  NeedledbCompactionScope needledb_scope(needledb_record_);
 
   uint64_t prev_cpu_micros = env_->NowCPUNanos() / 1000;
 

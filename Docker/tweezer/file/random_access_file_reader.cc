@@ -14,6 +14,7 @@
 
 #include "monitoring/histogram.h"
 #include "monitoring/iostats_context_imp.h"
+#include "monitoring/needledb_measurement.h"
 #include "port/port.h"
 #include "table/format.h"
 #include "test_util/sync_point.h"
@@ -77,6 +78,7 @@ Status RandomAccessFileReader::Read(const IOOptions& opts, uint64_t offset,
           s = file_->Read(aligned_offset + buf.CurrentSize(), allowed, opts,
                           &tmp, buf.Destination(), nullptr);
         }
+        NeedledbMeasurementRecordPhysicalRead(tmp.size());
         if (ShouldNotifyListeners()) {
           auto finish_ts = FileOperationInfo::FinishNow();
           NotifyOnFileReadFinish(orig_offset, tmp.size(), start_ts, finish_ts,
@@ -137,6 +139,7 @@ Status RandomAccessFileReader::Read(const IOOptions& opts, uint64_t offset,
           s = file_->Read(offset + pos, allowed, opts, &tmp_result,
                           scratch + pos, nullptr);
         }
+        NeedledbMeasurementRecordPhysicalRead(tmp_result.size());
 #ifndef ROCKSDB_LITE
         if (ShouldNotifyListeners()) {
           auto finish_ts = FileOperationInfo::FinishNow();
@@ -261,6 +264,9 @@ Status RandomAccessFileReader::MultiRead(const IOOptions& opts,
     {
       IOSTATS_CPU_TIMER_GUARD(cpu_read_nanos, env_);
       s = file_->MultiRead(fs_reqs, num_fs_reqs, opts, nullptr);
+    }
+    for (size_t i = 0; i < num_fs_reqs; ++i) {
+      NeedledbMeasurementRecordPhysicalRead(fs_reqs[i].result.size());
     }
 
 #ifndef ROCKSDB_LITE

@@ -42,6 +42,7 @@
 #include "table/table_builder.h"
 
 #include "memory/memory_allocator.h"
+#include "monitoring/needledb_measurement.h"
 #include "util/coding.h"
 #include "util/compression.h"
 #include "util/crc32c.h"
@@ -1018,14 +1019,16 @@ void BlockBasedTableBuilder::Flush() {
 
 void BlockBasedTableBuilder::WriteBlock(BlockBuilder* block,
                                         BlockHandle* handle,
-                                        bool is_data_block) {
-  WriteBlock(block->Finish(), handle, is_data_block);
+                                        bool is_data_block,
+                                        BlockType block_type) {
+  WriteBlock(block->Finish(), handle, is_data_block, block_type);
   block->Reset();
 }
 
 void BlockBasedTableBuilder::WriteBlock(const Slice& raw_block_contents,
                                         BlockHandle* handle,
-                                        bool is_data_block) {
+                                        bool is_data_block,
+                                        BlockType block_type) {
   Rep* r = rep_;
   Slice block_contents;
   CompressionType type;
@@ -1045,7 +1048,7 @@ void BlockBasedTableBuilder::WriteBlock(const Slice& raw_block_contents,
   if (!ok()) {
     return;
   }
-  WriteRawBlock(block_contents, type, handle, is_data_block);
+  WriteRawBlock(block_contents, type, handle, is_data_block, block_type);
   r->compressed_output.clear();
   if (is_data_block) {
     if (r->filter_builder != nullptr) {
@@ -1181,7 +1184,8 @@ void BlockBasedTableBuilder::CompressAndVerifyBlock(
 void BlockBasedTableBuilder::WriteRawBlock(const Slice& block_contents,
                                            CompressionType type,
                                            BlockHandle* handle,
-                                           bool is_data_block) {
+                                           bool is_data_block,
+                                           BlockType block_type) {
 
 #ifdef BLOCK_ENC
 		Slice block_contents_;
@@ -1270,6 +1274,10 @@ void BlockBasedTableBuilder::WriteRawBlock(const Slice& block_contents,
 
     if (io_s.ok()) {
       assert(s.ok());
+      NeedledbCompactionBlockOutput(
+          is_data_block ? NeedledbBlockClass::kData
+                        : NeedledbClassifyBlock(block_type),
+          handle->size() + kBlockTrailerSize);
 #ifdef BLOCK_ENC
       s = InsertBlockInCache(block_contents_, type, handle);
 #else
@@ -1395,18 +1403,23 @@ void BlockBasedTableBuilder::BGWorkWriteRawBlock() {
 }
 
 void BlockBasedTableBuilder::StartParallelCompression() {
+  NeedledbCompactionRecord* needledb_record = NeedledbCompactionCurrent();
   rep_->pc_rep.reset(
       new ParallelCompressionRep(rep_->compression_opts.parallel_threads));
   rep_->pc_rep->compress_thread_pool.reserve(
       rep_->compression_opts.parallel_threads);
   for (uint32_t i = 0; i < rep_->compression_opts.parallel_threads; i++) {
-    rep_->pc_rep->compress_thread_pool.emplace_back([this, i] {
+    rep_->pc_rep->compress_thread_pool.emplace_back([this, i, needledb_record] {
+      NeedledbCompactionScope needledb_scope(needledb_record);
       BGWorkCompression(*(rep_->compression_ctxs[i]),
                         rep_->verify_ctxs[i].get());
     });
   }
   rep_->pc_rep->write_thread.reset(
-      new port::Thread([this] { BGWorkWriteRawBlock(); }));
+      new port::Thread([this, needledb_record] {
+        NeedledbCompactionScope needledb_scope(needledb_record);
+        BGWorkWriteRawBlock();
+      }));
 }
 
 void BlockBasedTableBuilder::StopParallelCompression() {
@@ -1486,7 +1499,8 @@ void BlockBasedTableBuilder::WriteFilterBlock(
 					rep_->filter_builder->Finish(filter_block_handle, &s);			
       assert(s.ok() || s.IsIncomplete());
       rep_->props.filter_size += filter_content.size();
-      WriteRawBlock(filter_content, kNoCompression, &filter_block_handle);
+      WriteRawBlock(filter_content, kNoCompression, &filter_block_handle,
+                    false, BlockType::kFilter);
     }
   }
   if (ok() && !empty_filter_block) {
@@ -1529,10 +1543,11 @@ void BlockBasedTableBuilder::WriteIndexBlock(
   }
   if (ok()) {
     if (rep_->table_options.enable_index_compression) {
-      WriteBlock(index_blocks.index_block_contents, index_block_handle, false);
+      WriteBlock(index_blocks.index_block_contents, index_block_handle, false,
+                 BlockType::kIndex);
     } else {
       WriteRawBlock(index_blocks.index_block_contents, kNoCompression,
-                    index_block_handle);
+                    index_block_handle, false, BlockType::kIndex);
     }
   }
   // If there are more index partitions, finish them and write them out
@@ -1544,10 +1559,11 @@ void BlockBasedTableBuilder::WriteIndexBlock(
       return;
     }
     if (rep_->table_options.enable_index_compression) {
-      WriteBlock(index_blocks.index_block_contents, index_block_handle, false);
+      WriteBlock(index_blocks.index_block_contents, index_block_handle, false,
+                 BlockType::kIndex);
     } else {
       WriteRawBlock(index_blocks.index_block_contents, kNoCompression,
-                    index_block_handle);
+                    index_block_handle, false, BlockType::kIndex);
     }
     // The last index_block_handle will be for the partition index block
   }
@@ -1620,7 +1636,7 @@ void BlockBasedTableBuilder::WritePropertiesBlock(
                                          &property_block_builder);
 
     WriteRawBlock(property_block_builder.Finish(), kNoCompression,
-                  &properties_block_handle);
+                  &properties_block_handle, false, BlockType::kProperties);
   }
   if (ok()) {
 #ifndef NDEBUG
@@ -1646,7 +1662,8 @@ void BlockBasedTableBuilder::WriteCompressionDictBlock(
     BlockHandle compression_dict_block_handle;
     if (ok()) {
       WriteRawBlock(rep_->compression_dict->GetRawDict(), kNoCompression,
-                    &compression_dict_block_handle);
+                    &compression_dict_block_handle, false,
+                    BlockType::kCompressionDictionary);
 #ifndef NDEBUG
       Slice compression_dict = rep_->compression_dict->GetRawDict();
       TEST_SYNC_POINT_CALLBACK(
@@ -1666,7 +1683,7 @@ void BlockBasedTableBuilder::WriteRangeDelBlock(
   if (ok() && !rep_->range_del_block.empty()) {
     BlockHandle range_del_block_handle;
     WriteRawBlock(rep_->range_del_block.Finish(), kNoCompression,
-                  &range_del_block_handle);
+                  &range_del_block_handle, false, BlockType::kRangeDeletion);
     meta_index_builder->Add(kRangeDelBlock, range_del_block_handle);
   }
 }
@@ -1831,7 +1848,7 @@ Status BlockBasedTableBuilder::Finish() {
   if (ok()) {
     // flush the meta index block
     WriteRawBlock(meta_index_builder.Finish(), kNoCompression,
-                  &metaindex_block_handle);
+                  &metaindex_block_handle, false, BlockType::kMetaIndex);
   }
   if (ok()) {
     WriteFooter(metaindex_block_handle, index_block_handle);

@@ -306,6 +306,9 @@ class DBImpl : public DB {
 
   virtual Status PauseBackgroundWork() override;
   virtual Status ContinueBackgroundWork() override;
+#ifdef NEEDLEDB_MEASUREMENT
+  Status NeedledbWaitForBackgroundWork();
+#endif
 
   virtual Status EnableAutoCompaction(
       const std::vector<ColumnFamilyHandle*>& column_family_handles) override;

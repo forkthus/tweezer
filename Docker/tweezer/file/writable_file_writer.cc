@@ -15,6 +15,7 @@
 #include "db/version_edit.h"
 #include "monitoring/histogram.h"
 #include "monitoring/iostats_context_imp.h"
+#include "monitoring/needledb_measurement.h"
 #include "port/port.h"
 #include "test_util/sync_point.h"
 #include "util/random.h"
@@ -419,6 +420,7 @@ IOStatus WritableFileWriter::WriteBuffered(const char* data, size_t size) {
       if (!s.ok()) {
         return s;
       }
+      NeedledbMeasurementRecordPhysicalWrite(allowed);
     }
 
     IOSTATS_ADD(bytes_written, allowed);
@@ -497,6 +499,7 @@ IOStatus WritableFileWriter::WriteDirect() {
         buf_.Size(file_advance + leftover_tail);
         return s;
       }
+      NeedledbMeasurementRecordPhysicalWrite(size);
     }
 
     IOSTATS_ADD(bytes_written, size);

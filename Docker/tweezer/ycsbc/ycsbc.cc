@@ -16,6 +16,7 @@
 #include "core/client.h"
 #include "core/core_workload.h"
 #include "db/db_factory.h"
+#include "monitoring/needledb_measurement.h"
 
 using namespace std;
 
@@ -168,6 +169,7 @@ int main(const int argc, const char *argv[]) {
       cout << "Unknown database name " << props["dbname"] << endl;
       exit(0);
     }
+    rocksdb::NeedledbMeasurementReset();
 
     timer.Start();
     {
@@ -195,6 +197,7 @@ int main(const int argc, const char *argv[]) {
     cerr << sum / load_duration / 1000 << endl;
 
     delete db;
+    rocksdb::NeedledbMeasurementFinishAndPrint();
   }
 
   // Keep one database instance open across all Run phases.  In the benchmark

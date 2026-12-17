@@ -11,6 +11,10 @@
 #include <vector>
 #include <rocksdb/convenience.h>
 #include <rocksdb/utilities/options_util.h>
+#include "monitoring/needledb_measurement.h"
+#ifdef NEEDLEDB_MEASUREMENT
+#include "db/db_impl/db_impl.h"
+#endif
 
 using std::string;
 using std::vector;
@@ -74,6 +78,17 @@ void RocksDB::InitializeOptions(utils::Properties &props)
 RocksDB::~RocksDB()
 {
   std::cout << "=================Destroy DB==============" << std::endl;
+#ifdef NEEDLEDB_MEASUREMENT
+  if (rocksdb::NeedledbMeasurementActive()) {
+    rocksdb::FlushOptions flush_options;
+    flush_options.wait = true;
+    rocksdb::Status status = db->Flush(flush_options);
+    assert(status.ok());
+    status =
+        static_cast<rocksdb::DBImpl*>(db)->NeedledbWaitForBackgroundWork();
+    assert(status.ok());
+  }
+#endif
   db->Close();
   delete db;
 }
@@ -130,6 +145,8 @@ int RocksDB::Insert(const string &table, const string &key, vector<KVPair> &valu
   assert(values.size() == 1);
   rocksdb::Status status = db->Put(woptions, rocksdb::Slice(key), rocksdb::Slice(values[0].second));
   assert(status.ok());
+  rocksdb::NeedledbMeasurementRecordLogicalBytes(
+      key.size() + values[0].second.size());
   return DB::kOK;
 }
 

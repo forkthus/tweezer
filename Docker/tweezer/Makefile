@@ -9,6 +9,20 @@
 CXXFLAGS+= -DBLOCK_ENC -DLOG_ENC -DMEMTABLE -DCACHE \
 	-DYCSB_C_VALUE_GENERATOR_COMPRESSIBLE_50
 
+NEEDLEDB_MEASUREMENT ?= 0
+ifeq ($(NEEDLEDB_MEASUREMENT),1)
+CXXFLAGS += -DNEEDLEDB_MEASUREMENT
+LDFLAGS += -Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=calloc
+LDFLAGS += -Wl,--wrap=realloc -Wl,--wrap=posix_memalign
+LDFLAGS += -Wl,--wrap=_Znwm -Wl,--wrap=_Znam
+LDFLAGS += -Wl,--wrap=_ZdlPv -Wl,--wrap=_ZdaPv
+LDFLAGS += -Wl,--wrap=_ZdlPvm -Wl,--wrap=_ZdaPvm
+LDFLAGS += -Wl,--wrap=_ZnwmRKSt9nothrow_t
+LDFLAGS += -Wl,--wrap=_ZnamRKSt9nothrow_t
+LDFLAGS += -Wl,--wrap=_ZdlPvRKSt9nothrow_t
+LDFLAGS += -Wl,--wrap=_ZdaPvRKSt9nothrow_t
+endif
+
 # Include path for openssl
 CXXFLAGS += -I../openssl/include
 # Include path for rcmalloc

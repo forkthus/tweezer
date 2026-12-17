@@ -22,6 +22,7 @@
 #include "file/file_prefetch_buffer.h"
 #include "file/file_util.h"
 #include "file/random_access_file_reader.h"
+#include "monitoring/needledb_measurement.h"
 #include "monitoring/perf_context_imp.h"
 #include "options/options_helper.h"
 #include "rocksdb/cache.h"
@@ -479,6 +480,9 @@ Cache::Handle* BlockBasedTable::GetEntryFromCache(
     Cache* block_cache, const Slice& key, BlockType block_type,
     GetContext* get_context) const {
   auto cache_handle = block_cache->Lookup(key, rep_->ioptions.statistics);
+  NeedledbCompactionBlockCacheLookup(
+      NeedledbClassifyBlock(block_type), cache_handle != nullptr,
+      cache_handle == nullptr ? 0 : block_cache->GetUsage(cache_handle));
 
   if (cache_handle != nullptr) {
     UpdateCacheHitMetrics(block_type, get_context,

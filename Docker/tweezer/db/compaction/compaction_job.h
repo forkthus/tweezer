@@ -30,6 +30,7 @@
 #include "db/write_controller.h"
 #include "db/write_thread.h"
 #include "logging/event_logger.h"
+#include "monitoring/needledb_measurement.h"
 #include "options/cf_options.h"
 #include "options/db_options.h"
 #include "port/port.h"
@@ -144,6 +145,7 @@ class CompactionJob {
   void LogCompaction();
 
   int job_id_;
+  NeedledbCompactionRecord* needledb_record_;
 
   // CompactionJob state
   struct CompactionState;

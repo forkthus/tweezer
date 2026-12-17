@@ -16,6 +16,7 @@
 #include "logging/logging.h"
 #include "memory/memory_allocator.h"
 #include "monitoring/perf_context_imp.h"
+#include "monitoring/needledb_measurement.h"
 #include "rocksdb/env.h"
 #include "table/block_based/block.h"
 #include "table/block_based/block_based_table_reader.h"
@@ -278,6 +279,9 @@ inline void BlockFetcher::GetBlockContents() {
 
 Status BlockFetcher::ReadBlockContents() {
   if (TryGetUncompressBlockFromPersistentCache()) {
+    NeedledbCompactionBlockRead(
+        NeedledbClassifyBlock(block_type_),
+        NeedledbBlockSource::kPersistentCache, block_size_with_trailer_);
     compression_type_ = kNoCompression;
 #ifndef NDEBUG
     contents_->is_raw_block = true;
@@ -288,6 +292,9 @@ Status BlockFetcher::ReadBlockContents() {
     if (!status_.ok()) {
       return status_;
     }
+    NeedledbCompactionBlockRead(NeedledbClassifyBlock(block_type_),
+                                NeedledbBlockSource::kPrefetch,
+                                block_size_with_trailer_);
   } else if (!TryGetCompressedBlockFromPersistentCache()) {
     IOOptions opts;
     status_ = PrepareIOFromReadOptions(read_options_, file_->env(), opts);
@@ -379,10 +386,17 @@ Status BlockFetcher::ReadBlockContents() {
     CheckBlockChecksum();
 #endif
     if (status_.ok()) {
+      NeedledbCompactionBlockRead(NeedledbClassifyBlock(block_type_),
+                                  NeedledbBlockSource::kFile,
+                                  block_size_with_trailer_);
       InsertCompressedBlockToPersistentCacheIfNeeded();
     } else {
       return status_;
     }
+  } else {
+    NeedledbCompactionBlockRead(
+        NeedledbClassifyBlock(block_type_),
+        NeedledbBlockSource::kPersistentCache, block_size_with_trailer_);
   }
 
   compression_type_ = get_block_compression_type(slice_.data(), block_size_);

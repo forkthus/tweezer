@@ -450,6 +450,18 @@ void DBImpl::WaitForBackgroundWork() {
   }
 }
 
+#ifdef NEEDLEDB_MEASUREMENT
+Status DBImpl::NeedledbWaitForBackgroundWork() {
+  InstrumentedMutexLock lock(&mutex_);
+  while ((bg_bottom_compaction_scheduled_ || bg_compaction_scheduled_ ||
+          bg_flush_scheduled_ || unscheduled_compactions_) &&
+         error_handler_.GetBGError().ok()) {
+    bg_cv_.Wait();
+  }
+  return error_handler_.GetBGError();
+}
+#endif
+
 // Will lock the mutex_,  will wait for completion if wait is true
 void DBImpl::CancelAllBackgroundWork(bool wait) {
   ROCKS_LOG_INFO(immutable_db_options_.info_log,
