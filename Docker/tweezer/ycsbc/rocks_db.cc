@@ -11,8 +11,8 @@
 #include <vector>
 #include <rocksdb/convenience.h>
 #include <rocksdb/utilities/options_util.h>
-#include "monitoring/needledb_measurement.h"
 #ifdef NEEDLEDB_MEASUREMENT
+#include "monitoring/needledb_measurement.h"
 #include "db/db_impl/db_impl.h"
 #endif
 
@@ -145,8 +145,10 @@ int RocksDB::Insert(const string &table, const string &key, vector<KVPair> &valu
   assert(values.size() == 1);
   rocksdb::Status status = db->Put(woptions, rocksdb::Slice(key), rocksdb::Slice(values[0].second));
   assert(status.ok());
+#ifdef NEEDLEDB_MEASUREMENT
   rocksdb::NeedledbMeasurementRecordLogicalBytes(
       key.size() + values[0].second.size());
+#endif
   return DB::kOK;
 }
 
